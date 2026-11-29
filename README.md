@@ -76,13 +76,26 @@ python shokai.py
 
 ブラウザが起動するので、X にログインしてください。ログインが終わったらターミナルで Enter を押します。ログイン情報は `x_user_data/` に保存され、以降の実行で使われます。
 
+### 投稿者に関する補足情報（任意）
+
+対象ユーザーの属性や関心事、前提知識などを LLM に考慮させたい場合は、`post_user_supplement.md`（または `.txt`）を作成して内容を記述しておきます。
+
+```markdown
+- 「ユーザーは超かぐや姫！」と「どこよりも遠い場所にいる君へ」の大ファンです
+- 個人開発で Web サービスを作っているエンジニアです
+```
+
+- ファイルが存在する場合、要約プロンプトの「## ツイート投稿者に関する補足」欄にその内容が展開されます。
+- ファイルが存在しない場合や中身が空の場合は、自動的に「特になし」として扱われます。
+
 ## 使い方
 
 ```bash
 python fetch_send.py
 
-# その回だけ別の LLM を使う
+# その回だけ別の LLM を使う（予めllm_profiles.yamlで定義しておく）
 python fetch_send.py --llm openai
+python fetch_send.py --llm ollama
 ```
 
 実行すると、次の順に処理が進みます。
@@ -137,6 +150,7 @@ table llm_responses の該当データの sent_flg=true
 | `fetch_send.py` | 投稿の取得・要約・送信先への送信を行う |
 | `workdb.py` | 作業状態を SQLite に保存・再開する（`tweets` / `llm_responses` テーブル） |
 | `llm_profiles.yaml` | 要約に使う LLM の接続先一覧 |
+| `post_user_supplement.md` | （任意）投稿者に関する補足情報。要約プロンプトに反映される |
 | `.env.example` | 設定ファイルのひな形 |
 | `requirements.txt` | 依存パッケージ |
 
