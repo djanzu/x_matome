@@ -4,3 +4,4 @@ __pycache__
 x_user_data
 .env
 work.sqlite
+.sakana/

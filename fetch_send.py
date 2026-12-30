@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 import requests
 import yaml
@@ -26,6 +26,42 @@ LLM_PROFILES_PATH = "llm_profiles.yaml"
 POST_USER_SUPPLEMENT_PATH = "post_user_supplement.md"
 DAYS = 7  # 今日を含めて何日分を取得するか
 
+# X は HeadlessChrome を名乗るブラウザ（Playwright の headless shell）に 403 を返すため、
+# 通常の Chromium を headless で起動し、UA も通常の Chrome に偽装する
+CHROME_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/153.0.0.0 Safari/537.36"
+)
+
+def status_id_to_iso(status_id):
+    """X のステータスID（スノーフレーク）から投稿日時（UTCのISO8601文字列）を求める"""
+    try:
+        ms = (int(status_id) >> 22) + 1288834974657
+        return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    except (TypeError, ValueError):
+        return ""
+
+def extract_tweets_from_page(page):
+    """現在DOMにあるツイートを抽出する（2026-12時点のXのDOMに合わせたセレクタ）"""
+    return page.evaluate("""() => {
+        const out = [];
+        for (const article of document.querySelectorAll('article')) {
+            // 本文は id が "-text" で終わる要素。引用ツイート内の要素は除外する
+            const textEl = [...article.querySelectorAll('[id$="-text"]')]
+                .find(e => e.closest('article') === article);
+            if (!textEl) continue;
+            const text = (textEl.innerText || '').trim();
+            if (!text) continue;
+            // 投稿のステータスリンク（引用ツイート内のリンクは除外）からIDを取る
+            const statusLink = [...article.querySelectorAll('a[href*="/status/"]')]
+                .find(a => a.closest('article') === article);
+            const match = statusLink ? statusLink.getAttribute('href').match(/\\/status\\/(\\d+)/) : null;
+            out.push({text: text, status_id: match ? match[1] : null});
+        }
+        return out;
+    }""")
+
 def get_recent_tweets(username, days=7, max_scrolls=50, max_idle_scrolls=3):
     """X の検索（from: / since: / until:）で、今日を含む直近 days 日分の投稿を取得する"""
     today = date.today()
@@ -40,6 +76,10 @@ def get_recent_tweets(username, days=7, max_scrolls=50, max_idle_scrolls=3):
         context = p.chromium.launch_persistent_context(
             user_data_dir=USER_DATA_DIR,
             headless=True,
+            channel="chromium",
+            user_agent=CHROME_UA,
+            locale="ja-JP",
+            viewport={"width": 1280, "height": 800},
             args=["--disable-blink-features=AutomationControlled"]
         )
         page = context.new_page()
@@ -47,7 +87,7 @@ def get_recent_tweets(username, days=7, max_scrolls=50, max_idle_scrolls=3):
 
         # ツイート要素が表示されるまで待機（期間内に投稿がなければ空で返す）
         try:
-            page.wait_for_selector('article[data-testid="tweet"]', timeout=15000)
+            page.wait_for_selector("article", timeout=15000)
         except PlaywrightTimeoutError:
             context.close()
             return tweets
@@ -57,13 +97,9 @@ def get_recent_tweets(username, days=7, max_scrolls=50, max_idle_scrolls=3):
         idle_scrolls = 0
         for _ in range(max_scrolls):
             new_count = 0
-            for el in page.query_selector_all('article[data-testid="tweet"]'):
-                text_el = el.query_selector('div[data-testid="tweetText"]')
-                if not text_el:
-                    continue
-                text = text_el.inner_text().strip()
-                time_el = el.query_selector("time")
-                posted_at = time_el.get_attribute("datetime") if time_el else ""
+            for item in extract_tweets_from_page(page):
+                text = item["text"]
+                posted_at = status_id_to_iso(item["status_id"])
                 # 投稿日時＋本文で重複判定（同じ文面の別投稿を潰さないため）
                 key = (posted_at, text)
                 if text and key not in collected:
@@ -319,4 +355,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
